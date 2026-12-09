@@ -12,20 +12,20 @@
 body{margin:0;background:var(--bg);color:var(--tx);font:15px/1.4 system-ui,-apple-system,sans-serif}
 main{max-width:1200px;margin:0 auto;padding:12px}
 h1{font-size:20px;margin:0 0 6px}
-.bar{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0}
+.bar{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0;align-items:center}
 button,select{font:inherit;border:1px solid var(--bd);background:var(--card);color:var(--tx);border-radius:8px;padding:6px 11px;cursor:pointer}
 button.on{background:var(--acc);color:#fff;border-color:var(--acc)}
 .sum{font-weight:600;font-size:14px;margin:6px 0}
 .grid{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr);gap:12px}
 @media(max-width:800px){.grid{grid-template-columns:1fr}}
-#map{height:620px;border-radius:12px;border:1px solid var(--bd)}
-.feed{height:620px;overflow-y:auto;background:var(--card);border:1px solid var(--bd);border-radius:12px}
-.it{padding:9px 12px;border-bottom:1px solid var(--bd);cursor:pointer}
+#map{height:640px;border-radius:12px;border:1px solid var(--bd)}
+.feed{height:640px;overflow-y:auto;background:var(--card);border:1px solid var(--bd);border-radius:12px}
+.hd{padding:8px 12px;font-size:12px;text-transform:uppercase;letter-spacing:.04em;color:var(--mut);background:var(--bg);position:sticky;top:0}
+.it{padding:9px 12px;border-bottom:1px solid var(--bd);border-left:5px solid var(--c,var(--bd));cursor:pointer}
 .it:hover{background:color-mix(in srgb,var(--acc) 12%,transparent)}
 .it small{display:block;color:var(--mut)}.ago{float:right;color:var(--hot);font-weight:600;font-size:13px}
-.lab{background:var(--card);color:var(--tx);border:1px solid var(--bd);font-weight:600}
+.lab{background:var(--card);color:var(--tx);border:1px solid var(--bd);font-weight:700;font-size:13px}
 .note{color:var(--mut);font-size:12px;margin-top:8px}
-.rep svg{filter:drop-shadow(0 0 2px #0008)}
 </style>
 </head>
 <body>
@@ -35,67 +35,108 @@ button.on{background:var(--acc);color:#fff;border-color:var(--acc)}
 <div class="bar"><select id="sp"></select><button id="fitb">Fit to sightings</button><button id="ref">Refresh</button><span id="st" class="note"></span></div>
 <div class="sum" id="sum"></div>
 <div class="grid"><div id="map"></div><div class="feed" id="feed"></div></div>
-<div class="note">Source: Acartia / Orca Network volunteers. Orange arrows at the latest sighting show the heading an observer reported in their comment. Dashed lines link consecutive reports of the same species and are inferred. Map © OpenStreetMap contributors.</div>
+<div class="note">Source: Acartia / Orca Network volunteers. Each color is one inferred group, built from time, distance, species and any names in the reports. A group takes the names reported anywhere in its track, so unnamed reports inherit them; a “?” means the ID was tentative (“likely…”). Big arrow = heading from the latest report’s comment (solid) or inferred from movement (faded). Map © OpenStreetMap contributors.</div>
 </main>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.js"></script>
 <script>
 const HOME={lat:47.756,lon:-122.28};
 const FL=[[30,'30m'],[60,'1h'],[180,'3h'],[360,'6h'],[720,'12h'],[1440,'24h'],[2880,'48h'],[4320,'72h'],[10080,'7d']];
+const PAL=['#e0531f','#0b6e99','#8a3ffc','#198038','#b28600','#d02670','#005d5d','#6f6f6f'];
 const $=id=>document.getElementById(id);
-let raw=[],mins=360,sp='all',fitOnce=true,upd=null;
-const map=L.map('map').setView([47.9,-122.6],9);
-L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:18,attribution:'&copy; OpenStreetMap contributors'}).addTo(map);
-L.circleMarker([HOME.lat,HOME.lon],{radius:7,color:'#000',weight:2,fillColor:'#fff',fillOpacity:1}).addTo(map).bindTooltip('Home');
-const layer=L.layerGroup().addTo(map);
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+//LOGIC-START
 const pick=(o,ks)=>{for(const k of ks)if(o[k]!=null&&o[k]!=='')return o[k]};
 function toTs(t){if(typeof t==='number')return t<1e12?t*1000:t;if(typeof t!=='string')return NaN;
  if(/^\d{4}-\d\d-\d\d[ T]\d\d:\d\d(:\d\d(\.\d+)?)?$/.test(t))t=t.replace(' ','T')+'Z';return Date.parse(t)}
-const DB={north:0,northeast:45,east:90,southeast:135,south:180,southwest:225,west:270,northwest:315};
-function rep(c){const m=String(c).toLowerCase().match(/(northeast|northwest|southeast|southwest|north|south|east|west)(?:ern)?\s?-?(?:bound|ward)|trending\s+(northeast|northwest|southeast|southwest|north|south|east|west)/);return m?(m[1]||m[2]):null}
-function norm(d){const a=Array.isArray(d)?d:(d.data||d.sightings||d.results||[]);
- return a.map((o,i)=>({i,lat:parseFloat(o.latitude),lon:parseFloat(o.longitude),ts:toTs(pick(o,['created','date','timestamp'])),
-  sp:String(pick(o,['type','species','name'])||'Unknown'),n:pick(o,['no_sighted','count']),
-  c:String(pick(o,['data_source_comments','comments','comment'])||''),
-  src:[o.data_source_name,o.data_source_entity].filter(Boolean).join(' / '),w:o.data_source_witness||'',tr:o.trusted})).filter(p=>isFinite(p.lat)&&isFinite(p.lon)&&isFinite(p.ts))}
 const R=Math.PI/180;
 const km=(a,b)=>6371*Math.hypot((b.lon-a.lon)*R*Math.cos((a.lat+b.lat)/2*R),(b.lat-a.lat)*R);
 const brg=(a,b)=>{const y=Math.sin((b.lon-a.lon)*R)*Math.cos(b.lat*R),x=Math.cos(a.lat*R)*Math.sin(b.lat*R)-Math.sin(a.lat*R)*Math.cos(b.lat*R)*Math.cos((b.lon-a.lon)*R);return(Math.atan2(y,x)/R+360)%360};
 const cd=b=>['N','NE','E','SE','S','SW','W','NW'][Math.round(b/45)%8];
+const CP={n:0,ne:45,e:90,se:135,s:180,sw:225,w:270,nw:315};
+const LONG={north:'n',south:'s',east:'e',west:'w',northeast:'ne',northwest:'nw',southeast:'se',southwest:'sw'};
+const CPR='(north\\s?east|north\\s?west|south\\s?east|south\\s?west|north|south|east|west|ne|nw|se|sw|n|s|e|w)';
+const RH=[new RegExp('\\b'+CPR+'(?:ern)?\\s?-?(?:bound|ward)\\b','i'),/\b(nb|sb|eb|wb)\b/i,
+ new RegExp('\\b(?:trending|heading|headed|going|pointing|drifting|moving|continuing|facing)\\s+(?:more\\s+)?(?:to\\s+|towards?\\s+)?'+CPR+'\\b','i')];
+function heading(c){for(const r of RH){const m=String(c).match(r);if(m){let k=m[1].toLowerCase().replace(/\s/g,'');k=LONG[k]||k;if(/^[nsew]b$/.test(k))k=k[0];if(k in CP)return CP[k]}}return null}
+function names(c){const o={pods:new Set(),bigg:false,t:new Set(),id:new Set(),tent:/\b(likely|probably|possibly|maybe|might|appears?|seems?|looks like)\b|\?/i.test(c)};
+ for(const m of c.matchAll(/\b([JKL])(?:\s*(?:and|&|\+|,)\s*([JKL]))?(?:\s*(?:and|&|\+|,)\s*([JKL]))?\s?pods?\b/gi))[m[1],m[2],m[3]].forEach(x=>x&&o.pods.add(x.toUpperCase()));
+ if(/\bbigg'?s\b|\btransients?\b/i.test(c))o.bigg=true;
+ for(const m of c.matchAll(/\bT\d{1,3}[A-Z]?\d{0,2}s?\b/g)){o.t.add(m[0]);o.bigg=true}
+ for(const m of c.matchAll(/\b[JKL]\d{2,3}\b|\bCRC\s?\d+\b/gi))o.id.add(m[0].replace(/\s/g,'').toUpperCase());
+ o.has=!!(o.pods.size||o.bigg||o.id.size);return o}
+const cls=t=>{t=String(t).toLowerCase();return/orca|killer/.test(t)?'orca':/gr[ae]y/.test(t)?'gray':/humpback/.test(t)?'humpback':/minke/.test(t)?'minke':(!t||t==='unspecified')?'*':t};
+const CN={orca:'Orca','gray':'Gray whale',humpback:'Humpback',minke:'Minke whale','*':'Unspecified'};
+function norm(d){const a=Array.isArray(d)?d:(d.data||d.sightings||d.results||[]);
+ return a.map((o,i)=>{const raw=String(pick(o,['data_source_comments','comments','comment'])||''),c=raw.replace(/^\s*\[[^\]]+\]\s*/,'').trim(),type=String(pick(o,['type','species','name'])||'Unknown'),nm=names(c);
+  return{i,lat:parseFloat(o.latitude),lon:parseFloat(o.longitude),ts:toTs(pick(o,['created','date','timestamp'])),type,cls:cls(type),
+   n:+pick(o,['no_sighted','count'])||null,c,nm,hd:heading(c),
+   eco:(/southern resident/i.test(type)||nm.pods.size)?'sr':nm.bigg?'bigg':'',
+   src:[o.data_source_name,o.data_source_entity].filter(Boolean).join(' / ')}}).filter(p=>isFinite(p.lat)&&isFinite(p.lon)&&isFinite(p.ts))}
+function build(all){const S=[...all].sort((a,b)=>a.ts-b.ts),C=[];
+ for(const p of S){let best=null,bc=1e9;
+  for(const c of C){const l=c.pts.slice(-4),dt=(p.ts-l[l.length-1].ts)/36e5,mg=(c.cls==='orca'||c.cls==='*')?6:30;
+   if(dt>mg||dt<0)continue;
+   if(!(p.cls==='*'||c.cls==='*'||p.cls===c.cls))continue;
+   if((p.eco==='sr'&&c.eco.has('bigg'))||(p.eco==='bigg'&&c.eco.has('sr')))continue;
+   const d=Math.min(...l.map(q=>km(q,p)));if(d>Math.min(70,4+15*Math.max(dt,.05)))continue;
+   const lp=l[l.length-1];let cost=d;if(p.n&&lp.n&&Math.max(p.n,lp.n)/Math.min(p.n,lp.n)>3)cost+=8;
+   if(cost<bc){bc=cost;best=c}}
+  if(!best){best={pts:[],cls:p.cls,eco:new Set()};C.push(best)}
+  best.pts.push(p);if(best.cls==='*')best.cls=p.cls;if(p.eco)best.eco.add(p.eco);p.ch=best}
+ C.forEach(c=>{const named=c.pts.filter(p=>p.nm.has),conf=named.filter(p=>!p.nm.tent),use=conf.length?conf:named;
+  const a={pods:new Set(),bigg:false,t:new Set(),id:new Set()};use.forEach(p=>{p.nm.pods.forEach(x=>a.pods.add(x));a.bigg=a.bigg||p.nm.bigg;p.nm.t.forEach(x=>a.t.add(x));p.nm.id.forEach(x=>a.id.add(x))});
+  const pp=[...a.pods].sort(),parts=[];
+  if(pp.length)parts.push(pp.join(' & ')+(pp.length>1?' pods':' pod'));
+  if(a.bigg)parts.push("Bigg's"+(a.t.size?' '+[...a.t].join(', '):''));
+  if(a.id.size)parts.push([...a.id].join(', '));
+  c.named=parts.length>0;
+  c.label=parts.length?parts.join(' + ')+(conf.length?'':'?'):(c.eco.has('sr')?'Southern Resident orcas':(CN[c.cls]||c.cls)+(c.cls==='orca'?' (unidentified)':''));
+  c.latest=c.pts[c.pts.length-1];
+  let h=null;for(const p of c.pts.slice(-3).reverse()){if(p.hd!=null&&c.latest.ts-p.ts<=90*6e4){h={deg:p.hd,kind:'reported'};break}}
+  if(!h)for(let k=c.pts.length-2;k>=0;k--){const q=c.pts[k];if(c.latest.ts-q.ts>3*36e5)break;if(km(q,c.latest)>=.7){h={deg:brg(q,c.latest),kind:'inferred'};break}}
+  c.h=h});
+ return C}
+//LOGIC-END
 const ago=ms=>{const m=Math.round(ms/6e4);return m<1?'just now':m<60?m+' min ago':m<2880?Math.floor(m/60)+'h '+(m%60)+'m ago':Math.floor(m/1440)+' days ago'};
-const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-function chains(pts){const out=[],by={};pts.forEach(p=>(by[p.sp]=by[p.sp]||[]).push(p));
- for(const s in by){let c=[];for(const p of by[s]){const l=c[c.length-1],d=l?km(l,p):0;
-  if(l&&p.ts-l.ts<=5*36e5&&d<=50&&d/Math.max((p.ts-l.ts)/36e5,.05)<=25)c.push(p);else{if(c.length)out.push(c);c=[p]}}
-  if(c.length)out.push(c)}return out}
-const pop=(p,now)=>`<b>${esc(p.sp)}${p.n?' ×'+p.n:''}</b><br>${new Date(p.ts).toLocaleString([],{weekday:'short',month:'short',day:'numeric',hour:'numeric',minute:'2-digit'})} (${ago(now-p.ts)})<br>${km(HOME,p).toFixed(0)} km from home${p.c?'<br><i>'+esc(p.c)+'</i>':''}${p.src?'<br><small>'+esc(p.src)+(p.w?' · '+esc(p.w):'')+'</small>':''}`;
-const mk={};
+const ageS=ms=>ago(ms).replace(' ago','').replace(' min','m');
+let raw=[],chains=[],mins=360,sp='all',fitOnce=true,upd=null;
+const map=L.map('map').setView([47.9,-122.6],9);
+L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:18,attribution:'&copy; OpenStreetMap contributors'}).addTo(map);
+L.circleMarker([HOME.lat,HOME.lon],{radius:7,color:'#000',weight:2,fillColor:'#fff',fillOpacity:1}).addTo(map).bindTooltip('Home');
+const layer=L.layerGroup().addTo(map),mk={};
+const arrow=(deg,sz,col,op,st)=>L.divIcon({className:'',iconSize:[sz,sz],iconAnchor:[sz/2,sz/2],html:`<svg width=${sz} height=${sz} viewBox="0 0 24 24" style="transform:rotate(${deg}deg);opacity:${op}"><path d="M12 1L20 20L12 15L4 20Z" fill="${col}" stroke="${st||'#fff'}" stroke-width="1.5"/></svg>`});
+const pop=(p,now)=>{const c=p.ch;return`<b>${esc(c.label)}${p.n?' · ~'+p.n:''}</b><br><small>${p.nm.has?'named in this report':c.named?'name inferred from this track':'no name reported'}</small><br>${new Date(p.ts).toLocaleString([],{weekday:'short',month:'short',day:'numeric',hour:'numeric',minute:'2-digit'})} (${ago(now-p.ts)})<br>${km(HOME,p).toFixed(0)} km from home${p.hd!=null?' · reported heading '+cd(p.hd):''}${p.c?'<br><i>'+esc(p.c)+'</i>':''}<br><small>${esc(p.type)}${p.src?' · '+esc(p.src):''} · track of ${c.pts.length} reports</small>`};
 function render(){
  const now=Date.now(),cut=now-mins*6e4;
- const spn=[...new Set(raw.map(p=>p.sp))].sort();
- $('sp').innerHTML='<option value="all">All species</option>'+spn.map(s=>`<option${s===sp?' selected':''}>${esc(s)}</option>`).join('');
- const pts=raw.filter(p=>p.ts>=cut&&p.ts<=now+6e4&&(sp==='all'||p.sp===sp)).sort((a,b)=>a.ts-b.ts);
- const ch=chains(pts),latest=new Set(ch.map(c=>c[c.length-1].i));
- layer.clearLayers();
- ch.forEach(c=>{for(let k=1;k<c.length;k++){const a=c[k-1],b=c[k];
-  L.polyline([[a.lat,a.lon],[b.lat,b.lon]],{color:'#e0531f',weight:2,dashArray:'6 4',opacity:.7}).addTo(layer);
-  const ang=brg(a,b);L.marker([(a.lat+b.lat)/2,(a.lon+b.lon)/2],{interactive:false,icon:L.divIcon({className:'',iconSize:[16,16],iconAnchor:[8,8],html:`<svg width=16 height=16 style="transform:rotate(${ang}deg)"><path d="M8 0L14 14L8 10L2 14Z" fill="#e0531f"/></svg>`})}).addTo(layer)}});
- pts.forEach(p=>{const L_=latest.has(p.i),f=Math.max(.3,1-.7*(now-p.ts)/(mins*6e4)),h=L_?rep(p.c):null;
-  if(h)L.marker([p.lat,p.lon],{interactive:false,zIndexOffset:-100,icon:L.divIcon({className:'rep',iconSize:[44,44],iconAnchor:[22,22],html:`<svg width=44 height=44 style="transform:rotate(${DB[h]}deg)"><path d="M22 1L31 18L22 14L13 18Z" fill="#e0531f" stroke="#fff" stroke-width="1.5"/></svg>`})}).addTo(layer);
-  const m=L.circleMarker([p.lat,p.lon],{radius:L_?10:7,color:L_?'#e0531f':'#0b6e99',weight:L_?3:1,fillColor:L_?'#e0531f':'#0b6e99',fillOpacity:f}).addTo(layer).bindPopup(pop(p,now));
-  if(L_)m.bindTooltip(ago(now-p.ts).replace(' ago',''),{permanent:true,direction:'right',offset:[10,0],className:'lab'});
-  mk[p.i]=m});
- if(fitOnce&&pts.length){map.fitBounds(pts.map(p=>[p.lat,p.lon]).concat([[HOME.lat,HOME.lon]]),{padding:[40,40],maxZoom:12});fitOnce=false}
- let sm=`${pts.length} sighting${pts.length===1?'':'s'} in the last ${FL.find(f=>f[0]===mins)[1]}`;
- if(pts.length){const l=pts[pts.length-1];sm+=` · latest ${ago(now-l.ts)}, ${km(HOME,l).toFixed(0)} km from home`;
-  const t=ch.filter(c=>c.length>1).sort((a,b)=>b[b.length-1].ts-a[a.length-1].ts)[0];
-  if(t){const a=t[t.length-2],b=t[t.length-1];sm+=` · latest track heading ${cd(brg(a,b))} (inferred)`}}
+ const cl=[...new Set(raw.map(p=>p.cls))].sort();
+ $('sp').innerHTML='<option value="all">All species</option>'+cl.map(s=>`<option value="${esc(s)}"${s===sp?' selected':''}>${esc(CN[s]||s)}</option>`).join('');
+ layer.clearLayers();Object.keys(mk).forEach(k=>delete mk[k]);
+ const vis=chains.filter(c=>(sp==='all'||c.cls===sp)&&c.latest.ts>=cut&&c.latest.ts<=now+6e4).sort((a,b)=>b.latest.ts-a.latest.ts);
+ let nP=0;
+ vis.forEach((c,ci)=>{const col=PAL[ci%PAL.length],pts=c.pts.filter(p=>p.ts>=cut);c.col=col;c.vp=pts;nP+=pts.length;
+  let acc=0;
+  for(let k=1;k<pts.length;k++){const a=pts[k-1],b=pts[k],d=km(a,b);
+   L.polyline([[a.lat,a.lon],[b.lat,b.lon]],{color:col,weight:2,dashArray:'6 4',opacity:.65}).addTo(layer);
+   acc+=d;if(acc>=2.5&&d>.3){acc=0;L.marker([(a.lat+b.lat)/2,(a.lon+b.lon)/2],{interactive:false,icon:arrow(brg(a,b),14,col,.8,'none')}).addTo(layer)}}
+  const lt=c.latest;
+  if(c.h)L.marker([lt.lat,lt.lon],{interactive:false,zIndexOffset:-100,icon:arrow(c.h.deg,46,col,c.h.kind==='reported'?1:.45)}).addTo(layer);
+  pts.forEach(p=>{const L_=p===lt,f=Math.max(.3,1-.7*(now-p.ts)/(mins*6e4));
+   const m=L.circleMarker([p.lat,p.lon],{radius:L_?10:5,color:L_?'#fff':col,weight:L_?3:1,fillColor:col,fillOpacity:L_?1:f}).addTo(layer).bindPopup(pop(p,now));
+   if(L_)m.bindTooltip(`${esc(c.label)}${p.n?' · ~'+p.n:''} · ${ageS(now-p.ts)}`,{permanent:true,direction:'right',offset:[12,0],className:'lab'});
+   mk[p.i]=m})});
+ const all=vis.flatMap(c=>c.vp);
+ if(fitOnce&&all.length){map.fitBounds(all.map(p=>[p.lat,p.lon]).concat([[HOME.lat,HOME.lon]]),{padding:[40,40],maxZoom:12});fitOnce=false}
+ let sm=`${nP} report${nP===1?'':'s'} · ${vis.length} group${vis.length===1?'':'s'} in the last ${FL.find(f=>f[0]===mins)[1]}`;
+ if(vis.length){const n=[...vis].sort((a,b)=>km(HOME,a.latest)-km(HOME,b.latest))[0];sm+=` · closest: ${n.label}, ${km(HOME,n.latest).toFixed(0)} km away (${ago(now-n.latest.ts)})`}
  $('sum').textContent=sm;
- $('feed').innerHTML=pts.length?[...pts].reverse().map(p=>`<div class="it" data-i="${p.i}"><span class="ago">${ago(now-p.ts)}</span><b>${esc(p.sp)}${p.n?' ×'+p.n:''}</b><small>${km(HOME,p).toFixed(0)} km from home</small>${p.c?`<small>${esc(p.c.slice(0,160))}</small>`:''}</div>`).join(''):'<div class="it"><small>No sightings in this window. Try a longer filter.</small></div>';
+ const gh=vis.map(c=>{const l=c.latest;return`<div class="it" style="--c:${c.col}" data-i="${l.i}"><span class="ago">${ago(now-l.ts)}</span><b>${esc(c.label)}${l.n?' · ~'+l.n:''}</b><small>${km(HOME,l).toFixed(0)} km from home${c.h?' · heading '+cd(c.h.deg)+' ('+c.h.kind+')':''}</small>${l.c?`<small>${esc(l.c.slice(0,140))}</small>`:''}</div>`}).join('');
+ const rh=[...all].sort((a,b)=>b.ts-a.ts).map(p=>`<div class="it" style="--c:${p.ch.col}" data-i="${p.i}"><span class="ago">${ago(now-p.ts)}</span><b>${esc(p.nm.has?p.ch.label:p.type)}${p.n?' · ~'+p.n:''}</b>${p.c?`<small>${esc(p.c.slice(0,140))}</small>`:''}</div>`).join('');
+ $('feed').innerHTML=vis.length?`<div class="hd">Groups (latest position)</div>${gh}<div class="hd">All reports</div>${rh}`:'<div class="it"><small>No sightings in this window. Try a longer filter.</small></div>';
  $('flt').innerHTML=FL.map(f=>`<button data-m="${f[0]}" class="${f[0]===mins?'on':''}">${f[1]}</button>`).join('');
 }
 async function load(){$('st').textContent='Loading…';
  for(const u of['https://acartia.io/api/v1/sightings/current','/api/sightings']){
-  try{const r=await fetch(u);raw=norm(await r.json());if(raw.length){upd=new Date();$('st').textContent='Updated '+upd.toLocaleTimeString();render();return}}catch(e){}}
+  try{const r=await fetch(u);raw=norm(await r.json());if(raw.length){chains=build(raw);upd=new Date();$('st').textContent='Updated '+upd.toLocaleTimeString();render();return}}catch(e){}}
  $('st').textContent='Could not load Acartia data (CORS or network). Deploy with the included proxy.';render()}
 document.addEventListener('click',e=>{const m=e.target.closest('[data-m]'),i=e.target.closest('[data-i]');
  if(m){mins=+m.dataset.m;render()}
