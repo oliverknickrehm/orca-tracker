@@ -1,4 +1,4 @@
-# Orca Tracker (self-hosted)
+# Salish Track
 Fetches live Acartia sightings and shows them on a draggable, zoomable map.
 
 ## Deploy on Netlify (free)
